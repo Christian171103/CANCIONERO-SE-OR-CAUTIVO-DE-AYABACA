@@ -17,6 +17,7 @@
     <nav class="side-nav">
       <a href="index.html">♫ Cancionero</a>
       <a class="active" href="charango.html">🪕 Charango</a>
+      <a href="zampona.html">▥ Zampoña</a>
       <a href="admin.html">⚙ Administración</a>
     </nav>
 
@@ -92,6 +93,18 @@
       <article class="panel public-sections-panel">
         <div class="panel-head">
           <div><span class="step">2</span><h2>Progresión por partes</h2></div>
+          <div class="music-play-controls">
+            <label class="speed-inline"><span>Velocidad</span>
+              <select id="charangoSpeed">
+                <option value="0.5">x0.5</option><option value="0.75">x0.75</option>
+                <option value="1" selected>x1</option><option value="1.25">x1.25</option>
+                <option value="1.5">x1.5</option><option value="2">x2</option>
+                <option value="2.5">x2.5</option><option value="3">x3</option>
+              </select>
+            </label>
+            <button id="playProgressionBtn" class="primary" type="button">▶ Reproducir</button>
+            <button id="stopProgressionBtn" class="ghost" type="button">■ Detener</button>
+          </div>
         </div>
         <div id="publicSections" class="public-sections"></div>
       </article>
@@ -123,7 +136,7 @@
           </div>
 
           <div class="fretboard-wrap">
-            <div id="fretNumbers" class="fret-numbers"></div>
+            <div id="fretPositionLabel" class="fret-position-label" hidden></div>
             <div id="fretboard" class="fretboard charango-instrument" aria-label="Mástil de charango con digitación"></div>
             <p class="hint">Los puntos morados indican la digitación publicada por el administrador.</p>
           </div>

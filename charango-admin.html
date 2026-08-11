@@ -134,6 +134,16 @@
                 <span>Mostrar este acorde al público</span>
               </label>
 
+              <div class="admin-audio-box">
+                <div>
+                  <strong>Audio real del acorde</strong>
+                  <p class="admin-help">Opcional. Si cargas un audio, la vista pública lo usará en lugar del sonido sintetizado.</p>
+                </div>
+                <input id="chordAudioFile" type="file" accept="audio/*">
+                <audio id="chordAudioPreview" controls hidden></audio>
+                <button id="removeChordAudioBtn" class="ghost danger" type="button" hidden>Quitar audio</button>
+              </div>
+
               <h3>Digitación</h3>
               <p class="admin-help">Cada línea vertical representa uno de los 5 órdenes del charango. Los puntos quedan sobre la cuerda. Para acordes con cejilla usa el modo “Cejilla”.</p>
 

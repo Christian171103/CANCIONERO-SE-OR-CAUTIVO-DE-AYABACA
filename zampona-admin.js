@@ -6,6 +6,8 @@ let structure = [];
 let activeItemId = null;
 let recordMode = "nota";
 let pendingDragStart = null;
+let currentTubeAudioUrl="";
+let removeTubeAudio=false;
 
 const ROW_TOP = "superior";
 const ROW_BOTTOM = "inferior";
@@ -19,6 +21,27 @@ function setStatus(el,text,type="") {
   el.textContent=text;
   el.className=`status-message${type?` is-${type}`:""}`;
 }
+
+function safeFileName(value){
+  return String(value||"audio").normalize("NFD").replace(/[\u0300-\u036f]/g,"")
+    .replace(/[^a-zA-Z0-9._-]+/g,"-").replace(/-+/g,"-").replace(/^-|-$/g,"").toLowerCase();
+}
+async function uploadTubeAudio(file,tube){
+  const ext=(file.name.split(".").pop()||"mp3").toLowerCase();
+  const key=`${tube.fila==="superior"?"S":"I"}${tubeCode(tube)}`;
+  const path=`zampona/${safeFileName(key)}-${Date.now()}.${ext}`;
+  const {error}=await window.CancioneroDB.client.storage.from("instrumentos-audio")
+    .upload(path,file,{cacheControl:"3600",upsert:false,contentType:file.type||undefined});
+  if(error) throw error;
+  const {data}=window.CancioneroDB.client.storage.from("instrumentos-audio").getPublicUrl(path);
+  return data.publicUrl;
+}
+function renderTubeAudio(){
+  const p=$("#tubeAudioPreview"),b=$("#removeTubeAudioBtn");
+  if(currentTubeAudioUrl&&!removeTubeAudio){p.src=currentTubeAudioUrl;p.hidden=false;b.hidden=false;}
+  else{p.removeAttribute("src");p.hidden=true;b.hidden=true;}
+}
+$("#removeTubeAudioBtn")?.addEventListener("click",()=>{currentTubeAudioUrl="";removeTubeAudio=true;$("#tubeAudioFile").value="";renderTubeAudio();});
 
 function tubeHeight(position,row) {
   const max=row===ROW_TOP?12:11;
@@ -188,6 +211,8 @@ function renderAdminTube(tube) {
   btn.className="z-pipe z-pipe-admin";
   btn.style.height=`${tubeHeight(tube.posicion,tube.fila)}px`;
   btn.dataset.id=tube.id;
+  btn.dataset.fila=tube.fila;
+  btn.dataset.tubo=String(tubeCode(tube));
   btn.innerHTML=`
     <span class="z-pipe-hole"></span>
     <span class="z-pipe-number">${tubeCode(tube)}</span>
@@ -226,6 +251,10 @@ function selectTube(tube) {
   $("#useCustomFrequency").checked=custom;
   $("#customFrequency").value=custom?stored.toFixed(2):"";
   $("#tubePublished").checked=Boolean(tube.publicado);
+  currentTubeAudioUrl=tube.audio_url||"";
+  removeTubeAudio=false;
+  $("#tubeAudioFile").value="";
+  renderTubeAudio();
   updateFrequencyUI();
 }
 
@@ -286,11 +315,22 @@ $("#saveTubeBtn").addEventListener("click",async()=>{
   }
 
   // numeración fija = posición. No puede cambiarse.
+  let audioUrl=currentTubeAudioUrl;
+  const audioFile=$("#tubeAudioFile").files?.[0];
+  try{
+    if(audioFile) audioUrl=await uploadTubeAudio(audioFile,tube);
+    if(removeTubeAudio) audioUrl="";
+  }catch(error){
+    setStatus($("#tubeSaveStatus"),`No se pudo cargar el audio: ${error.message}`,"error");
+    return;
+  }
+
   const payload={
     numero:String(tube.posicion),
     etiqueta:String(tube.posicion),
     nota:`${pitch}${octave}`,
     frecuencia:Number(frequency.toFixed(4)),
+    audio_url:audioUrl,
     publicado:$("#tubePublished").checked,
     updated_at:new Date().toISOString()
   };
@@ -303,6 +343,7 @@ $("#saveTubeBtn").addEventListener("click",async()=>{
     return;
   }
 
+  currentTubeAudioUrl=audioUrl;removeTubeAudio=false;$("#tubeAudioFile").value="";renderTubeAudio();
   setStatus($("#tubeSaveStatus"),"Tubo actualizado correctamente.","success");
   await fetchTubes();
   renderInstrument();
@@ -401,9 +442,9 @@ function eventPoints(events) {
   return pts;
 }
 
-function renderNotation(events) {
+function renderNotation(events,blockId="") {
   const points = eventPoints(events);
-  const unit = 82, separatorGap = 72, pad = 38;
+  const unit = 54, separatorGap = 62, pad = 28;
   const yTop = 42, yBottom = 112, height = 165;
 
   let cursor = pad;
@@ -506,6 +547,10 @@ function renderNotation(events) {
     t.setAttribute("x",p.x); t.setAttribute("y",y+6);
     t.setAttribute("text-anchor","middle");
     t.setAttribute("class","z-notation-number");
+    t.dataset.blockId=String(blockId||"");
+    t.dataset.eventIndex=String(p.eventIndex ?? "");
+    t.dataset.fila=p.fila||"";
+    t.dataset.tubo=String(p.tubo ?? "");
     t.textContent=p.tubo;
     svg.append(t);
 
@@ -550,16 +595,24 @@ function renderActiveEditor() {
 
   const host=$("#adminNotation");
   host.replaceChildren();
-  host.append(renderNotation(item.eventos));
+  host.append(renderNotation(item.eventos,item.id));
 
-  $("#manualSequence").value=item.eventos
-    .map(e=>{
-      if(e.tipo==="separador") return "/";
-      if(e.tipo==="nota") return `${e.fila===ROW_TOP?"S":"I"}${e.tubo}`;
-      return "";
-    })
-    .filter(Boolean)
-    .join(" ");
+  $("#manualSequence").value=(item.eventos||[]).map((e,index,arr)=>{
+    if(e.tipo==="separador") return "/";
+    if(e.tipo==="arrastre"){
+      return `${e.desde.fila===ROW_TOP?"S":"I"}${e.desde.tubo}&${e.hasta.fila===ROW_TOP?"S":"I"}${e.hasta.tubo}`;
+    }
+    if(e.tipo==="nota"){
+      if(Number(e.duracion)===0.5){
+        const prev=arr[index-1],next=arr[index+1];
+        if(prev?.tipo==="nota"&&Number(prev.duracion)===0.5&&prev.fila===e.fila) return "";
+        if(next?.tipo==="nota"&&Number(next.duracion)===0.5&&next.fila===e.fila)
+          return `${e.fila===ROW_TOP?"S":"I"}${e.tubo}&${next.fila===ROW_TOP?"S":"I"}${next.tubo}`;
+      }
+      return `${e.fila===ROW_TOP?"S":"I"}${e.tubo}`;
+    }
+    return "";
+  }).filter(Boolean).join(" ");
 }
 
 $("#partName").addEventListener("input",()=>{
@@ -596,12 +649,11 @@ function registerTubeClick(tube) {
       setStatus($("#tubeSaveStatus"),`Inicio del arrastre: ${ref.fila==="superior"?"S":"I"}${ref.tubo}. Selecciona el tubo final.`);
       return;
     }
-    part.eventos.push({
-      tipo:"arrastre",
-      desde:pendingDragStart,
-      hasta:ref,
-      duracion:dur
-    });
+    if(pendingDragStart.fila!==ref.fila){
+      setStatus($("#tubeSaveStatus"),"El arrastre solo puede hacerse dentro de la misma fila.","error");
+      return;
+    }
+    part.eventos.push({tipo:"arrastre",desde:pendingDragStart,hasta:ref,duracion:dur});
     pendingDragStart=null;
   }
 
@@ -642,51 +694,111 @@ $("#clearEventsBtn").addEventListener("click",()=>{
   p.eventos=[];pendingDragStart=null;renderActiveEditor();renderStructureList();
 });
 
-async function playEvent(ev) {
-  if(ev.tipo==="separador") {
-    await new Promise(r=>setTimeout(r,650));
-    return;
-  }
-  if(ev.tipo==="arrastre") {
-    const a=getTube(ev.desde.fila,ev.desde.tubo),b=getTube(ev.hasta.fila,ev.hasta.tubo);
-    if(a) playTube(a);
-    await new Promise(r=>setTimeout(r,260));
-    if(b) playTube(b);
-    return;
-  }
-  const t=getTube(ev.fila,ev.tubo);if(t)playTube(t);
-}
+let zPlaybackRunId=0;
+let zActiveAudio=null;
 
+function adminSpeed(){return Math.max(.5,Math.min(3,Number($("#adminPlaybackSpeed")?.value)||1));}
+function stopZPlayback(){
+  zPlaybackRunId++;
+  if(zActiveAudio){try{zActiveAudio.pause();zActiveAudio.currentTime=0;}catch{}}
+  zActiveAudio=null;
+  document.querySelectorAll(".is-playing").forEach(x=>x.classList.remove("is-playing"));
+}
+function waitZ(ms,id){return new Promise(r=>setTimeout(()=>r(id===zPlaybackRunId),Math.max(25,ms)));}
+
+function setZHighlight(fila,tubo,eventIndex,blockId,on){
+  document.querySelectorAll(".z-pipe").forEach(el=>{
+    if(el.dataset.fila===fila&&Number(el.dataset.tubo)===Number(tubo))el.classList.toggle("is-playing",on);
+  });
+  document.querySelectorAll(".z-notation-number").forEach(el=>{
+    const ok=el.dataset.fila===fila&&Number(el.dataset.tubo)===Number(tubo)
+      &&Number(el.dataset.eventIndex)===Number(eventIndex)&&String(el.dataset.blockId)===String(blockId);
+    if(ok)el.classList.toggle("is-playing",on);
+  });
+}
+function playTubeSample(tube,speed,durationMs){
+  if(!tube)return;
+  if(tube.audio_url){
+    if(zActiveAudio){try{zActiveAudio.pause();}catch{}}
+    const a=new Audio(tube.audio_url);a.playbackRate=speed;zActiveAudio=a;
+    a.play().catch(()=>synth(tube.frecuencia,durationMs/1000));
+    setTimeout(()=>{if(zActiveAudio===a){try{a.pause();}catch{}zActiveAudio=null;}},durationMs);
+  }else synth(tube.frecuencia,durationMs/1000);
+}
+async function guidedTube(fila,tubo,eventIndex,blockId,units,speed,id){
+  if(id!==zPlaybackRunId)return false;
+  const ms=Math.max(80,Math.round(500*Math.max(.2,Number(units)||1)/speed));
+  const tube=getTube(fila,tubo);
+  setZHighlight(fila,tubo,eventIndex,blockId,true);
+  playTubeSample(tube,speed,ms*.92);
+  const ok=await waitZ(ms,id);
+  setZHighlight(fila,tubo,eventIndex,blockId,false);
+  return ok;
+}
+function dragNumbers(ev){
+  if(ev.desde.fila!==ev.hasta.fila)return[];
+  const a=Number(ev.desde.tubo),b=Number(ev.hasta.tubo),step=a<=b?1:-1,out=[];
+  for(let n=a;step>0?n<=b:n>=b;n+=step)out.push(n);return out;
+}
+async function playZEvent(ev,eventIndex,blockId,speed,id){
+  if(ev.tipo==="separador")return waitZ(Math.round(280/speed),id);
+  if(ev.tipo==="arrastre"){
+    const nums=dragNumbers(ev);if(!nums.length)return true;
+    const each=(Number(ev.duracion)||1)/nums.length;
+    for(const n of nums){if(!await guidedTube(ev.desde.fila,n,eventIndex,blockId,each,speed,id))return false;}
+    return true;
+  }
+  return guidedTube(ev.fila,ev.tubo,eventIndex,blockId,ev.duracion||1,speed,id);
+}
 $("#playPartBtn").addEventListener("click",async()=>{
   const p=activePart();if(!p)return;
-  for(const ev of p.eventos) {
-    await playEvent(ev);
-    await new Promise(r=>setTimeout(r,420*Math.max(.5,Number(ev.duracion)||1)));
-  }
+  stopZPlayback();const id=zPlaybackRunId,speed=adminSpeed();
+  const btn=$("#playPartBtn"),sel=$("#adminPlaybackSpeed");btn.disabled=true;if(sel)sel.disabled=true;
+  try{for(let i=0;i<p.eventos.length;i++){if(!await playZEvent(p.eventos[i],i,p.id,speed,id))return;}}
+  finally{document.querySelectorAll(".is-playing").forEach(x=>x.classList.remove("is-playing"));btn.disabled=false;if(sel)sel.disabled=false;}
 });
+$("#stopPartBtn")?.addEventListener("click",stopZPlayback);
 
 $("#applyManualBtn").addEventListener("click",()=>{
   const p=activePart();if(!p)return;
   const dur=Number($("#nextDuration").value)||1;
   const tokens=$("#manualSequence").value.trim().split(/\s+/).filter(Boolean);
   const parsed=[];
+  let errorText="";
 
-  for(const token of tokens) {
-    if(token==="/" || token==="|") {
-      if(parsed.length && parsed[parsed.length-1]?.tipo!=="separador") parsed.push({tipo:"separador"});
+  const parseCode=code=>{
+    const m=String(code).match(/^([SI])(\d{1,2})$/i); if(!m)return null;
+    const fila=m[1].toUpperCase()==="S"?ROW_TOP:ROW_BOTTOM;
+    const tubo=Number(m[2]),max=fila===ROW_TOP?12:11;
+    return tubo>=1&&tubo<=max?{fila,tubo}:null;
+  };
+
+  for(const token of tokens){
+    if(token==="/"||token==="|"){
+      if(parsed.length&&parsed.at(-1)?.tipo!=="separador")parsed.push({tipo:"separador"});
       continue;
     }
-    const m=token.match(/^([SI])(\d{1,2})$/i);
-    if(!m) continue;
-    const fila=m[1].toUpperCase()==="S"?ROW_TOP:ROW_BOTTOM;
-    const max=fila===ROW_TOP?12:11;
-    const n=Number(m[2]);
-    if(n>=1 && n<=max) parsed.push({tipo:"nota",fila,tubo:n,duracion:dur});
+    if(token.includes("&")){
+      const pair=token.split("&");
+      const a=parseCode(pair[0]),b=parseCode(pair[1]);
+      if(pair.length!==2||!a||!b){errorText=`Formato inválido: ${token}`;continue;}
+      if(a.fila!==b.fila){errorText=`${token}: el arrastre no puede cambiar de fila.`;continue;}
+      if(Math.abs(a.tubo-b.tubo)===1){
+        parsed.push({tipo:"nota",fila:a.fila,tubo:a.tubo,duracion:.5});
+        parsed.push({tipo:"nota",fila:b.fila,tubo:b.tubo,duracion:.5});
+      }else{
+        parsed.push({tipo:"arrastre",desde:a,hasta:b,duracion:dur});
+      }
+      continue;
+    }
+    const one=parseCode(token);
+    if(one) parsed.push({tipo:"nota",...one,duracion:dur});
+    else errorText=`Formato inválido: ${token}`;
   }
-  if(parsed[parsed.length-1]?.tipo==="separador") parsed.pop();
-
-  p.eventos=parsed;
+  if(parsed.at(-1)?.tipo==="separador")parsed.pop();
+  p.eventos=parsed;pendingDragStart=null;
   renderActiveEditor();renderStructureList();
+  setStatus($("#tubeSaveStatus"),errorText||`Secuencia aplicada: ${parsed.length} evento(s).`,errorText?"error":"success");
 });
 
 async function loadSongRecord() {
@@ -709,7 +821,7 @@ async function loadSongRecord() {
   }
 }
 
-$("#songSelect").addEventListener("change",loadSongRecord);
+$("#songSelect").addEventListener("change",()=>{stopZPlayback();loadSongRecord();});
 
 $("#saveSongRecord").addEventListener("click",async()=>{
   const payload={

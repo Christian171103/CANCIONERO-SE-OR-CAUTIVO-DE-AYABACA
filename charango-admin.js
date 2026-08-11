@@ -7,11 +7,41 @@ let currentMode = "dedo";
 let currentFingering = [];
 let currentBarres = [];
 let adminFretCount = 8;
+let currentChordAudioUrl = "";
+let removeChordAudio = false;
 
 function setStatus(el, text, type = "") {
   el.textContent = text;
   el.className = `status-message${type ? ` is-${type}` : ""}`;
 }
+
+function safeFileName(value){
+  return String(value||"audio").normalize("NFD").replace(/[\u0300-\u036f]/g,"")
+    .replace(/[^a-zA-Z0-9._-]+/g,"-").replace(/-+/g,"-").replace(/^-|-$/g,"").toLowerCase();
+}
+
+async function uploadInstrumentAudio(file,folder,key){
+  if(!file) return "";
+  const ext=(file.name.split(".").pop()||"mp3").toLowerCase();
+  const path=`${folder}/${safeFileName(key)}-${Date.now()}.${ext}`;
+  const {error}=await window.CancioneroDB.client.storage
+    .from("instrumentos-audio").upload(path,file,{cacheControl:"3600",upsert:false,contentType:file.type||undefined});
+  if(error) throw error;
+  const {data}=window.CancioneroDB.client.storage.from("instrumentos-audio").getPublicUrl(path);
+  return data.publicUrl;
+}
+
+function renderChordAudio(){
+  const preview=$("#chordAudioPreview"),remove=$("#removeChordAudioBtn");
+  if(currentChordAudioUrl && !removeChordAudio){
+    preview.src=currentChordAudioUrl; preview.hidden=false; remove.hidden=false;
+  }else{
+    preview.removeAttribute("src"); preview.hidden=true; remove.hidden=true;
+  }
+}
+$("#removeChordAudioBtn")?.addEventListener("click",()=>{
+  currentChordAudioUrl="";removeChordAudio=true;$("#chordAudioFile").value="";renderChordAudio();
+});
 function parseSequence(value) {
   const raw=String(value || "").trim();
   if(!raw) return [];
@@ -151,6 +181,10 @@ function clearChordEditor() {
   $("#chordNotes").value = "";
   $("#chordPublished").checked = false;
   $("#deleteChordBtn").hidden = true;
+  currentChordAudioUrl="";
+  removeChordAudio=false;
+  $("#chordAudioFile").value="";
+  renderChordAudio();
   currentFingering = [];
   currentBarres = [];
   document.querySelectorAll(".open-string-check,.muted-string-check").forEach(x => x.checked = false);
@@ -170,6 +204,10 @@ function fillChord(chord) {
   $("#chordNotes").value = Array.isArray(chord.notas) ? chord.notas.join(", ") : "";
   $("#chordPublished").checked = Boolean(chord.publicado);
   $("#deleteChordBtn").hidden = false;
+  currentChordAudioUrl=chord.audio_url||"";
+  removeChordAudio=false;
+  $("#chordAudioFile").value="";
+  renderChordAudio();
 
   currentFingering = Array.isArray(chord.digitacion)
     ? chord.digitacion.map(x => ({ orden:Number(x.orden), traste:Number(x.traste), dedo:Number(x.dedo) }))
@@ -336,6 +374,16 @@ $("#saveChordBtn").addEventListener("click", async () => {
     return;
   }
 
+  let audioUrl=currentChordAudioUrl;
+  const audioFile=$("#chordAudioFile").files?.[0];
+  try{
+    if(audioFile) audioUrl=await uploadInstrumentAudio(audioFile,"charango",name);
+    if(removeChordAudio) audioUrl="";
+  }catch(error){
+    setStatus($("#chordSaveStatus"),`No se pudo cargar el audio: ${error.message}`,"error");
+    return;
+  }
+
   const payload = {
     nombre: name,
     nombre_completo: $("#chordFullName").value.trim(),
@@ -344,6 +392,7 @@ $("#saveChordBtn").addEventListener("click", async () => {
     cejillas: currentBarres,
     abiertas: [...document.querySelectorAll(".open-string-check:checked")].map(x => Number(x.value)),
     apagadas: [...document.querySelectorAll(".muted-string-check:checked")].map(x => Number(x.value)),
+    audio_url: audioUrl,
     publicado: $("#chordPublished").checked,
     updated_at: new Date().toISOString()
   };
@@ -360,6 +409,7 @@ $("#saveChordBtn").addEventListener("click", async () => {
     return;
   }
 
+  currentChordAudioUrl=audioUrl;removeChordAudio=false;$("#chordAudioFile").value="";renderChordAudio();
   setStatus($("#chordSaveStatus"), "Acorde guardado.", "success");
   await loadChordCatalog();
 });

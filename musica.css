@@ -448,3 +448,85 @@ select:focus,input:focus,textarea:focus{border-color:var(--gold);box-shadow:0 0 
   border-color:var(--purple);
   background:var(--purple-soft);
 }
+
+
+/* =========================================================
+   MODIFICACIONES COMPLETAS V2
+   ========================================================= */
+
+/* controles reproducción */
+.music-play-controls,.z-score-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.speed-inline{display:flex;align-items:center;gap:6px;padding:5px 8px;border:1px solid var(--line);border-radius:9px;background:#fffdf9}
+.speed-inline span{font:11px Arial,sans-serif;color:var(--muted)}
+.speed-inline select{min-width:74px;padding:6px 8px}
+
+/* CHARANGO PÚBLICO: solo mástil/trastes, compacto y reconocible */
+.public-fretboard-panel .fretboard-layout{
+  grid-template-columns:minmax(160px,220px) minmax(280px,420px);
+  justify-content:center;align-items:start;gap:26px;
+}
+.public-fretboard-panel .fretboard-wrap{position:relative;display:grid;justify-items:center}
+.public-fretboard-panel .fretboard{
+  position:relative;width:min(100%,360px);height:430px;margin:8px auto 0;
+  padding:0;border-radius:18px;
+  background:linear-gradient(90deg,#4b2b1d,#754932 24%,#8c5a3c 50%,#70422e 76%,#45261a);
+  border:2px solid #70452f;box-shadow:0 10px 24px rgba(48,29,19,.16),inset 0 0 18px rgba(255,255,255,.05);
+  overflow:visible;
+}
+.charango-neck-shell{position:absolute;left:12%;right:12%;top:42px;bottom:28px}
+.public-fretboard-panel .fretboard-neck{position:absolute;inset:0}
+.public-fretboard-panel .fretboard-nut{background:#e8d8b8;height:7px;box-shadow:0 1px 2px #21130d}
+.public-fretboard-panel .fretboard-nut.is-shifted{height:2px;background:#bea184}
+.public-fretboard-panel .fret-line{background:#c7ac89;height:2px}
+.public-fretboard-panel .string-line{background:#eee5d4;width:2px;box-shadow:1px 0 0 rgba(30,15,8,.45)}
+.public-fretboard-panel .open-marker{top:-31px;width:21px;height:21px;border:3px solid #1f1712;background:#fff5df}
+.public-fretboard-panel .muted-marker{top:-35px;color:#20150f;font-size:24px}
+.public-fretboard-panel .finger-dot{width:35px;height:35px;font-size:14px}
+.public-fretboard-panel .barre{height:28px}
+.fret-position-label{
+  position:absolute;left:-4px;top:67px;transform:translateX(-100%);
+  padding:5px 8px;border-radius:8px;background:#fff9ec;border:1px solid var(--gold-soft);
+  color:var(--purple-dark);font:700 12px Arial,sans-serif;white-space:nowrap;
+}
+.progression-chord.is-playing{
+  background:var(--purple)!important;color:#fff!important;border-color:var(--purple)!important;
+  box-shadow:0 0 0 3px rgba(79,43,126,.16),0 4px 12px rgba(79,43,126,.24);
+  transform:translateY(-1px);
+}
+.chord-beat.is-playing{background:rgba(90,49,132,.05);border-radius:10px}
+
+/* ZAMPOÑA: las bocas quedan al mismo nivel arriba */
+.z-pipe-row{align-items:flex-start!important;min-height:270px!important;padding-top:12px!important}
+.z-pipe{transform-origin:top center}
+.z-pipe:hover{transform:scale(1.02)!important}
+.z-pipe.is-playing{
+  background:linear-gradient(180deg,#8a5abc 0%,#66369a 50%,#472168 100%)!important;
+  border-color:#32154b!important;
+  box-shadow:0 0 0 4px rgba(94,48,142,.18),0 0 25px rgba(94,48,142,.5)!important;
+}
+.z-pipe.is-playing .z-pipe-number{background:#fff!important;color:#5a2c86!important}
+.z-pipe.is-playing .z-pipe-hole{background:#1f102d!important}
+.z-notation-number.is-playing{
+  fill:#6b35a5!important;font-weight:900!important;
+  filter:drop-shadow(0 0 5px rgba(107,53,165,.45));
+}
+.z-notation-scroll{padding:4px 0}
+.z-part-score{padding:5px 2px!important}
+.z-phrase-divider{opacity:.55}
+
+/* audio solo administrador */
+.admin-audio-box{
+  display:grid;gap:8px;margin:12px 0;padding:12px;
+  border:1px solid var(--line);border-radius:10px;background:#fffaf2;
+}
+.admin-audio-box strong{color:var(--purple-dark)}
+.admin-audio-box audio{width:100%;height:38px}
+
+/* Responsive */
+@media(max-width:800px){
+  .public-fretboard-panel .fretboard-layout{grid-template-columns:1fr}
+  .public-fretboard-panel .fretboard{width:min(82vw,340px);height:410px}
+  .fret-position-label{left:5px;top:6px;transform:none}
+  .z-pipe{min-width:46px!important;flex-basis:46px!important}
+  .z-pipe-row{gap:5px!important}
+}

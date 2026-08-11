@@ -41,6 +41,8 @@ function renderTube(tube, rowClass="") {
   btn.className = `z-pipe ${rowClass}`;
   btn.style.height = `${tubeHeight(tube.posicion, tube.fila)}px`;
   btn.dataset.id = tube.id;
+  btn.dataset.fila = tube.fila;
+  btn.dataset.tubo = String(tubeCode(tube));
 
   btn.innerHTML = `
     <span class="z-pipe-hole"></span>
@@ -244,9 +246,9 @@ function eventPoints(events) {
   return pts;
 }
 
-function renderNotation(events) {
+function renderNotation(events,blockId="") {
   const points = eventPoints(events);
-  const unit = 82, separatorGap = 72, pad = 38;
+  const unit = 54, separatorGap = 62, pad = 28;
   const yTop = 42, yBottom = 112, height = 165;
 
   let cursor = pad;
@@ -349,6 +351,10 @@ function renderNotation(events) {
     t.setAttribute("x",p.x); t.setAttribute("y",y+6);
     t.setAttribute("text-anchor","middle");
     t.setAttribute("class","z-notation-number");
+    t.dataset.blockId=String(blockId||"");
+    t.dataset.eventIndex=String(p.eventIndex ?? "");
+    t.dataset.fila=p.fila||"";
+    t.dataset.tubo=String(p.tubo ?? "");
     t.textContent=p.tubo;
     svg.append(t);
 
@@ -390,7 +396,7 @@ function renderStructure(record) {
 
     const score=document.createElement("div");
     score.className="z-part-score";
-    score.append(renderNotation(item.eventos));
+    score.append(renderNotation(item.eventos,item.id));
 
     section.append(side,score);
     host.append(section);
@@ -404,36 +410,80 @@ function renderStructure(record) {
   }
 }
 
-async function playEvent(ev) {
-  if (ev.tipo === "separador") {
-    await new Promise(r=>setTimeout(r,650));
-    return;
-  }
-  if (ev.tipo === "arrastre") {
-    const first=findTube(ev.desde.fila,ev.desde.tubo);
-    const second=findTube(ev.hasta.fila,ev.hasta.tubo);
-    if(first) playTube(first,true,.8);
-    await new Promise(r=>setTimeout(r,260));
-    if(second) playTube(second,true,.8);
-    return;
-  }
-  const t=findTube(ev.fila,ev.tubo);
-  if(t) playTube(t,true,ev.duracion);
-}
+let zPlaybackRunId=0;
+let zActiveAudio=null;
 
-async function playAll() {
-  if(!currentRecord) return;
-  const structure=getStructure(currentRecord);
-  for(const item of structure) {
-    if(item.tipo!=="parte") continue;
-    for(const ev of item.eventos) {
-      await playEvent(ev);
-      await new Promise(r=>setTimeout(r,420*Math.max(.5,Number(ev.duracion)||1)));
+function publicSpeed(){return Math.max(.5,Math.min(3,Number($("#playbackSpeed")?.value)||1));}
+function stopZPlayback(){
+  zPlaybackRunId++;
+  if(zActiveAudio){try{zActiveAudio.pause();zActiveAudio.currentTime=0;}catch{}}
+  zActiveAudio=null;
+  document.querySelectorAll(".is-playing").forEach(x=>x.classList.remove("is-playing"));
+}
+function waitZ(ms,id){return new Promise(r=>setTimeout(()=>r(id===zPlaybackRunId),Math.max(25,ms)));}
+
+function setZHighlight(fila,tubo,eventIndex,blockId,on){
+  document.querySelectorAll(".z-pipe").forEach(el=>{
+    if(el.dataset.fila===fila&&Number(el.dataset.tubo)===Number(tubo))el.classList.toggle("is-playing",on);
+  });
+  document.querySelectorAll(".z-notation-number").forEach(el=>{
+    const ok=el.dataset.fila===fila&&Number(el.dataset.tubo)===Number(tubo)
+      &&Number(el.dataset.eventIndex)===Number(eventIndex)&&String(el.dataset.blockId)===String(blockId);
+    if(ok)el.classList.toggle("is-playing",on);
+  });
+}
+function playTubeSample(tube,speed,durationMs){
+  if(!tube)return;
+  if(tube.audio_url){
+    if(zActiveAudio){try{zActiveAudio.pause();}catch{}}
+    const a=new Audio(tube.audio_url);a.playbackRate=speed;zActiveAudio=a;
+    a.play().catch(()=>synth(tube.frecuencia,durationMs/1000));
+    setTimeout(()=>{if(zActiveAudio===a){try{a.pause();}catch{}zActiveAudio=null;}},durationMs);
+  }else synth(tube.frecuencia,durationMs/1000);
+}
+async function guidedTube(fila,tubo,eventIndex,blockId,units,speed,id){
+  if(id!==zPlaybackRunId)return false;
+  const ms=Math.max(80,Math.round(500*Math.max(.2,Number(units)||1)/speed));
+  const tube=findTube(fila,tubo);
+  setZHighlight(fila,tubo,eventIndex,blockId,true);
+  playTubeSample(tube,speed,ms*.92);
+  const ok=await waitZ(ms,id);
+  setZHighlight(fila,tubo,eventIndex,blockId,false);
+  return ok;
+}
+function dragNumbers(ev){
+  if(ev.desde.fila!==ev.hasta.fila)return[];
+  const a=Number(ev.desde.tubo),b=Number(ev.hasta.tubo),step=a<=b?1:-1,out=[];
+  for(let n=a;step>0?n<=b:n>=b;n+=step)out.push(n);return out;
+}
+async function playZEvent(ev,eventIndex,blockId,speed,id){
+  if(ev.tipo==="separador")return waitZ(Math.round(280/speed),id);
+  if(ev.tipo==="arrastre"){
+    const nums=dragNumbers(ev);if(!nums.length)return true;
+    const each=(Number(ev.duracion)||1)/nums.length;
+    for(const n of nums){if(!await guidedTube(ev.desde.fila,n,eventIndex,blockId,each,speed,id))return false;}
+    return true;
+  }
+  return guidedTube(ev.fila,ev.tubo,eventIndex,blockId,ev.duracion||1,speed,id);
+}
+async function playAll(){
+  if(!currentRecord)return;
+  stopZPlayback();const id=zPlaybackRunId,speed=publicSpeed();
+  const btn=$("#playAllBtn"),sel=$("#playbackSpeed");if(btn)btn.disabled=true;if(sel)sel.disabled=true;
+  try{
+    const parts=getStructure(currentRecord).filter(x=>x.tipo==="parte");
+    for(let pi=0;pi<parts.length;pi++){
+      const p=parts[pi];
+      for(let i=0;i<p.eventos.length;i++){if(!await playZEvent(p.eventos[i],i,p.id,speed,id))return;}
+      if(pi<parts.length-1 && !await waitZ(Math.round(340/speed),id))return;
     }
+  }finally{
+    document.querySelectorAll(".is-playing").forEach(x=>x.classList.remove("is-playing"));
+    if(btn)btn.disabled=false;if(sel)sel.disabled=false;
   }
 }
-
 $("#playAllBtn").addEventListener("click",playAll);
+$("#stopAllBtn")?.addEventListener("click",stopZPlayback);
 
 async function fetchTubes() {
   const {data,error}=await window.CancioneroDB.client
@@ -490,7 +540,7 @@ async function init() {
     const match=songs.find(s=>String(s.id)===requested || String(s.numero)===requested);
     if(match) select.value=match.id;
 
-    select.addEventListener("change",loadSelectedSong);
+    select.addEventListener("change",()=>{stopZPlayback();loadSelectedSong();});
     await loadSelectedSong();
   } catch(e) {
     console.error(e);

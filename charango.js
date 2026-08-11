@@ -104,32 +104,54 @@ function uniqueChords(record) {
 function renderSections(record) {
   const container = $("#publicSections");
   container.replaceChildren();
-  const labels = { intro: "Intro", verso: "Verso", coro: "Coro", puente: "Puente", final: "Final" };
+  const labels = { intro:"Intro", verso:"Verso", coro:"Coro", puente:"Puente", final:"Final" };
   const sections = record?.secciones || {};
 
-  Object.entries(labels).forEach(([key, label]) => {
-    const values = Array.isArray(sections[key]) ? sections[key] : [];
-    if (!values.length) return;
+  Object.entries(labels).forEach(([key,label],sectionIndex)=>{
+    const values=Array.isArray(sections[key])?sections[key]:[];
+    if(!values.length) return;
 
-    const section = document.createElement("section");
-    section.className = "public-section";
-    const h3 = document.createElement("h3");
-    h3.textContent = label;
-    const row = document.createElement("div");
-    row.className = "sequence public-sequence";
+    const section=document.createElement("section");
+    section.className="public-section";
+    section.dataset.sectionKey=key;
 
-    values.forEach(token => {
+    const h3=document.createElement("h3"); h3.textContent=label;
+    const row=document.createElement("div"); row.className="sequence public-sequence";
+
+    values.forEach((token,beatIndex)=>{
       if(String(token).trim().startsWith("#")){
-        const note=document.createElement("div"); note.className="section-comment";
-        note.textContent=String(token).trim().slice(1).trim(); row.append(note); return;
+        const note=document.createElement("div");
+        note.className="section-comment";
+        note.textContent=String(token).trim().slice(1).trim();
+        row.append(note); return;
       }
+
       const names=chordNamesFromToken(token);
-      const beat=document.createElement("div"); beat.className="chord-beat";
-      names.forEach(name=>{ const btn=document.createElement("button"); btn.type="button"; btn.className="chord-chip"; btn.textContent=name; btn.addEventListener("click",()=>selectChord(name)); beat.append(btn); });
-      if(names.length>1){ const tag=document.createElement("small"); tag.textContent="mismo tiempo"; beat.append(tag); }
+      const beat=document.createElement("div");
+      beat.className="chord-beat";
+      beat.dataset.sectionKey=key;
+      beat.dataset.beatIndex=String(beatIndex);
+
+      names.forEach((name,chordIndex)=>{
+        const btn=document.createElement("button");
+        btn.type="button";
+        btn.className="chord-chip progression-chord";
+        btn.textContent=name;
+        btn.dataset.sectionKey=key;
+        btn.dataset.beatIndex=String(beatIndex);
+        btn.dataset.chordIndex=String(chordIndex);
+        btn.addEventListener("click",()=>selectChord(name));
+        beat.append(btn);
+      });
+
+      if(names.length>1){
+        const tag=document.createElement("small");
+        tag.textContent="mismo tiempo";
+        beat.append(tag);
+      }
       row.append(beat);
     });
-    section.append(h3, row);
+    section.append(h3,row);
     container.append(section);
   });
 }
@@ -152,92 +174,100 @@ function renderUsedChords(record) {
   if (used.length) selectChord(used[0]);
 }
 
-function xForOrder(order) {
-  return ((Number(order) - 1) / 4) * 100;
-}
-let visibleFrets=8;
-function yForFret(fret) { return ((Number(fret) - 0.5) / visibleFrets) * 100; }
-function maxFretFor(data){
-  const fingers=(data?.digitacion||[]).map(x=>Number(x.traste)||0);
-  const bars=(data?.cejillas||[]).map(x=>Number(x.traste)||0);
-  return Math.max(5,...fingers,...bars);
-}
-function buildNeckBase(board) {
-  const neck = document.createElement("div");
-  neck.className = "fretboard-neck";
+function xForOrder(order){ return ((Number(order)-1)/4)*100; }
 
-  const nut = document.createElement("span");
-  nut.className = "fretboard-nut";
+function fretWindow(data){
+  const used=[
+    ...(data?.digitacion||[]).map(x=>Number(x.traste)||0),
+    ...(data?.cejillas||[]).map(x=>Number(x.traste)||0)
+  ].filter(n=>n>0);
+  const max=used.length?Math.max(...used):1;
+  const min=used.length?Math.min(...used):1;
+  const start=max<=5?1:Math.max(1,min);
+  return {start,count:5,end:start+4};
+}
+
+function yForFret(fret,win){
+  const local=Number(fret)-win.start+1;
+  return ((local-.5)/win.count)*100;
+}
+
+function buildNeckBase(board,win){
+  const shell=document.createElement("div");
+  shell.className="charango-neck-shell";
+
+  const neck=document.createElement("div");
+  neck.className="fretboard-neck";
+  const nut=document.createElement("span");
+  nut.className="fretboard-nut";
+  if(win.start>1) nut.classList.add("is-shifted");
   neck.append(nut);
 
-  for (let fret = 1; fret <= visibleFrets; fret++) {
-    const line = document.createElement("span"); line.className = "fret-line";
-    line.style.top = `${(fret / visibleFrets) * 100}%`; neck.append(line);
-  }
-
-  for (let order = 1; order <= 5; order++) {
-    const line = document.createElement("span");
-    line.className = "string-line";
-    line.style.left = `${xForOrder(order)}%`;
+  for(let i=1;i<=win.count;i++){
+    const line=document.createElement("span");
+    line.className="fret-line";
+    line.style.top=`${(i/win.count)*100}%`;
     neck.append(line);
   }
-
-  board.append(neck);
+  for(let order=1;order<=5;order++){
+    const line=document.createElement("span");
+    line.className="string-line";
+    line.style.left=`${xForOrder(order)}%`;
+    neck.append(line);
+  }
+  shell.append(neck);
+  board.append(shell);
   return neck;
 }
 
-function renderFretboard(data) {
-  const board = $("#fretboard"); board.replaceChildren();
-  visibleFrets=Math.max(8,maxFretFor(data)+1);
-  const nums=$("#fretNumbers"); if(nums){ nums.style.gridTemplateColumns=`repeat(${visibleFrets},1fr)`; nums.replaceChildren(); for(let i=1;i<=visibleFrets;i++){const x=document.createElement("span");x.textContent=i===1?"Traste 1":i;nums.append(x);} }
-  const neck = buildNeckBase(board);
-  if (!data) return;
+function renderFretboard(data){
+  const board=$("#fretboard");
+  board.replaceChildren();
+  const win=fretWindow(data);
+  const label=$("#fretPositionLabel");
+  if(label){
+    label.hidden=win.start===1;
+    label.textContent=win.start===1?"":`Traste ${win.start}`;
+  }
+  const neck=buildNeckBase(board,win);
+  if(!data) return;
 
-  const open = new Set((Array.isArray(data.abiertas) ? data.abiertas : []).map(Number));
-  const muted = new Set((Array.isArray(data.apagadas) ? data.apagadas : []).map(Number));
+  const open=new Set((Array.isArray(data.abiertas)?data.abiertas:[]).map(Number));
+  const muted=new Set((Array.isArray(data.apagadas)?data.apagadas:[]).map(Number));
 
-  for (let order = 1; order <= 5; order++) {
-    if (open.has(order)) {
-      const marker = document.createElement("span");
-      marker.className = "open-marker";
-      marker.style.left = `${xForOrder(order)}%`;
-      neck.append(marker);
-    } else if (muted.has(order)) {
-      const marker = document.createElement("span");
-      marker.className = "muted-marker";
-      marker.textContent = "×";
-      marker.style.left = `${xForOrder(order)}%`;
-      neck.append(marker);
+  for(let order=1;order<=5;order++){
+    if(open.has(order)){
+      const marker=document.createElement("span");
+      marker.className="open-marker"; marker.style.left=`${xForOrder(order)}%`; neck.append(marker);
+    } else if(muted.has(order)){
+      const marker=document.createElement("span");
+      marker.className="muted-marker"; marker.textContent="×"; marker.style.left=`${xForOrder(order)}%`; neck.append(marker);
     }
   }
 
-  const barres = Array.isArray(data.cejillas) ? data.cejillas : [];
-  barres.forEach(b => {
-    const from = Math.max(1, Math.min(5, Number(b.desde)));
-    const to = Math.max(1, Math.min(5, Number(b.hasta)));
-    const min = Math.min(from, to);
-    const max = Math.max(from, to);
-
-    const bar = document.createElement("span");
-    bar.className = "barre";
-    bar.style.top = `${yForFret(b.traste)}%`;
-    bar.style.left = `${xForOrder(min)}%`;
-    bar.style.width = `${xForOrder(max) - xForOrder(min)}%`;
-
-    const n = document.createElement("span");
-    n.className = "barre-number";
-    n.textContent = Number(b.dedo) || 1;
-    bar.append(n);
-    neck.append(bar);
+  (Array.isArray(data.cejillas)?data.cejillas:[]).forEach(b=>{
+    const fret=Number(b.traste);
+    if(fret<win.start||fret>win.end) return;
+    const from=Math.max(1,Math.min(5,Number(b.desde))),to=Math.max(1,Math.min(5,Number(b.hasta)));
+    const min=Math.min(from,to),max=Math.max(from,to);
+    const bar=document.createElement("span");
+    bar.className="barre";
+    bar.style.top=`${yForFret(fret,win)}%`;
+    bar.style.left=`${xForOrder(min)}%`;
+    bar.style.width=`${xForOrder(max)-xForOrder(min)}%`;
+    const n=document.createElement("span");
+    n.className="barre-number"; n.textContent=Number(b.dedo)||1;
+    bar.append(n); neck.append(bar);
   });
 
-  const fingers = Array.isArray(data.digitacion) ? data.digitacion : [];
-  fingers.forEach(item => {
-    const dot = document.createElement("span");
-    dot.className = "finger-dot";
-    dot.textContent = Number(item.dedo) || "●";
-    dot.style.left = `${xForOrder(item.orden)}%`;
-    dot.style.top = `${yForFret(item.traste)}%`;
+  (Array.isArray(data.digitacion)?data.digitacion:[]).forEach(item=>{
+    const fret=Number(item.traste);
+    if(fret<win.start||fret>win.end) return;
+    const dot=document.createElement("span");
+    dot.className="finger-dot";
+    dot.textContent=Number(item.dedo)||"●";
+    dot.style.left=`${xForOrder(item.orden)}%`;
+    dot.style.top=`${yForFret(fret,win)}%`;
     neck.append(dot);
   });
 }
@@ -261,26 +291,101 @@ function frequencyForNote(note) {
   return 440 * Math.pow(2, (midi - 69) / 12);
 }
 
-$("#playChordBtn").addEventListener("click", () => {
-  if (!selectedChord?.notas?.length) return;
-  const ctx = new (window.AudioContext || window.webkitAudioContext)();
-  const now = ctx.currentTime;
+let charangoPlaybackId=0;
+let charangoActiveAudio=null;
 
-  selectedChord.notas.forEach((note, i) => {
-    const freq = frequencyForNote(note) || frequencyForNote(`${note}4`);
-    if (!freq) return;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = "triangle";
-    osc.frequency.value = freq;
-    gain.gain.setValueAtTime(.0001, now);
-    gain.gain.exponentialRampToValueAtTime(.10, now + .02 + i * .02);
-    gain.gain.exponentialRampToValueAtTime(.0001, now + 1.15);
+function stopCharangoPlayback(){
+  charangoPlaybackId++;
+  if(charangoActiveAudio){ try{charangoActiveAudio.pause();charangoActiveAudio.currentTime=0;}catch{} }
+  charangoActiveAudio=null;
+  document.querySelectorAll(".progression-chord.is-playing,.chord-beat.is-playing").forEach(x=>x.classList.remove("is-playing"));
+}
+
+function synthChord(chord,durationMs=650){
+  if(!chord?.notas?.length) return;
+  const ctx=new (window.AudioContext||window.webkitAudioContext)();
+  const now=ctx.currentTime;
+  chord.notas.forEach((note,index)=>{
+    const freq=frequencyForNote(note); if(!freq)return;
+    const osc=ctx.createOscillator(),gain=ctx.createGain();
+    osc.type="triangle"; osc.frequency.value=freq;
+    gain.gain.setValueAtTime(.0001,now);
+    gain.gain.exponentialRampToValueAtTime(.055,now+.02+index*.008);
+    gain.gain.exponentialRampToValueAtTime(.0001,now+durationMs/1000);
     osc.connect(gain).connect(ctx.destination);
-    osc.start(now + i * .025);
-    osc.stop(now + 1.2);
+    osc.start(now);osc.stop(now+durationMs/1000+.03);
   });
+}
+
+function playChordSound(chord,{speed=1,durationMs=650}={}){
+  if(!chord) return;
+  if(chord.audio_url){
+    if(charangoActiveAudio){try{charangoActiveAudio.pause();}catch{}}
+    const audio=new Audio(chord.audio_url);
+    audio.playbackRate=Math.max(.5,Math.min(3,speed));
+    charangoActiveAudio=audio;
+    audio.play().catch(()=>synthChord(chord,durationMs));
+    setTimeout(()=>{if(charangoActiveAudio===audio){try{audio.pause();}catch{} charangoActiveAudio=null;}},durationMs);
+  }else synthChord(chord,durationMs);
+}
+
+$("#playChordBtn").addEventListener("click",()=>{
+  if(!selectedChord) return;
+  playChordSound(selectedChord,{speed:1,durationMs:800});
 });
+
+function currentCharangoSpeed(){
+  return Math.max(.5,Math.min(3,Number($("#charangoSpeed")?.value)||1));
+}
+
+function waitCharango(ms,runId){
+  return new Promise(resolve=>setTimeout(()=>resolve(runId===charangoPlaybackId),Math.max(30,ms)));
+}
+
+async function playProgression(){
+  stopCharangoPlayback();
+  const runId=charangoPlaybackId;
+  const speed=currentCharangoSpeed();
+  const btn=$("#playProgressionBtn"),sel=$("#charangoSpeed");
+  if(btn)btn.disabled=true;if(sel)sel.disabled=true;
+
+  try{
+    const sections=document.querySelectorAll("#publicSections .public-section");
+    for(let si=0;si<sections.length;si++){
+      const beats=[...sections[si].querySelectorAll(".chord-beat")];
+      for(const beat of beats){
+        const chips=[...beat.querySelectorAll(".progression-chord")];
+        if(!chips.length) continue;
+        beat.classList.add("is-playing");
+        // If two chords share one pulse, each occupies half of that pulse.
+        const pulseMs=Math.round(720/speed);
+        const eachMs=Math.round(pulseMs/chips.length);
+        for(const chip of chips){
+          if(runId!==charangoPlaybackId)return;
+          chip.classList.add("is-playing");
+          const chord=chordCatalog.find(x=>x.nombre===chip.textContent.trim());
+          selectChord(chip.textContent.trim());
+          playChordSound(chord,{speed,durationMs:Math.max(100,eachMs*.9)});
+          const ok=await waitCharango(eachMs,runId);
+          chip.classList.remove("is-playing");
+          if(!ok)return;
+        }
+        beat.classList.remove("is-playing");
+      }
+      if(si<sections.length-1){
+        const ok=await waitCharango(Math.round(320/speed),runId);
+        if(!ok)return;
+      }
+    }
+  }finally{
+    document.querySelectorAll(".progression-chord.is-playing,.chord-beat.is-playing").forEach(x=>x.classList.remove("is-playing"));
+    if(btn)btn.disabled=false;if(sel)sel.disabled=false;
+  }
+}
+
+$("#playProgressionBtn")?.addEventListener("click",playProgression);
+$("#stopProgressionBtn")?.addEventListener("click",stopCharangoPlayback);
+
 
 async function fetchPublicRecord(songId) {
   const client = window.CancioneroDB?.client;
@@ -326,6 +431,7 @@ function showRecord(record) {
 }
 
 async function loadSelectedSong() {
+  stopCharangoPlayback();
   const id = $("#songSelect").value;
   currentSong = songs.find(s => String(s.id) === id) || songs.find(s => String(s.numero) === id) || songs[0];
   if (!currentSong) return;

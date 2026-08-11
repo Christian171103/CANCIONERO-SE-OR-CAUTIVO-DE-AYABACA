@@ -157,6 +157,16 @@
 
               <label class="publish-row"><input id="tubePublished" type="checkbox"><span>Mostrar este tubo al público</span></label>
 
+              <div class="admin-audio-box">
+                <div>
+                  <strong>Audio real de este tubo</strong>
+                  <p class="admin-help">Opcional. Puedes grabar cada tubo y cargar aquí su muestra real.</p>
+                </div>
+                <input id="tubeAudioFile" type="file" accept="audio/*">
+                <audio id="tubeAudioPreview" controls hidden></audio>
+                <button id="removeTubeAudioBtn" class="ghost danger" type="button" hidden>Quitar audio</button>
+              </div>
+
               <div class="form-actions">
                 <button id="playTubeBtn" class="ghost">▶ Probar sonido</button>
                 <button id="saveTubeBtn" class="primary">Guardar configuración del tubo</button>
@@ -209,7 +219,15 @@
                 <button id="newPhraseBtn" class="ghost">＋ Espacio / Nueva frase</button>
                 <button id="undoEventBtn" class="ghost">↶ Deshacer</button>
                 <button id="clearEventsBtn" class="ghost danger">Limpiar</button>
+                <label class="speed-inline"><span>Velocidad</span>
+                  <select id="adminPlaybackSpeed">
+                    <option value="0.5">x0.5</option><option value="0.75">x0.75</option>
+                    <option value="1" selected>x1</option><option value="1.5">x1.5</option>
+                    <option value="2">x2</option><option value="2.5">x2.5</option><option value="3">x3</option>
+                  </select>
+                </label>
                 <button id="playPartBtn" class="ghost">▶ Escuchar parte</button>
+                <button id="stopPartBtn" class="ghost">■ Detener</button>
               </div>
               <p class="z-space-hint">
                 También puedes presionar la <b>barra espaciadora</b> para separar una frase de otra mientras registras.
@@ -217,7 +235,7 @@
 
               <details class="z-manual-details">
                 <summary>⌨ Registro manual avanzado</summary>
-                <p class="admin-help">Usa S para fila superior e I para inferior. Ej.: <b>S5 I4 S3 I2</b>.</p>
+                <p class="admin-help">S = superior, I = inferior. <b>S3&amp;S4</b> = dos medios tiempos; <b>S2&amp;S5</b> = arrastre continuo S2→S3→S4→S5; <b>/</b> = nueva frase.</p>
                 <textarea id="manualSequence" placeholder="S5 I4 S3 I2"></textarea>
                 <button id="applyManualBtn" class="ghost">Aplicar secuencia manual</button>
               </details>
