@@ -6,8 +6,6 @@ let structure = [];
 let activeItemId = null;
 let recordMode = "nota";
 let pendingDragStart = null;
-let currentTubeAudioUrl="";
-let removeTubeAudio=false;
 
 const ROW_TOP = "superior";
 const ROW_BOTTOM = "inferior";
@@ -21,27 +19,6 @@ function setStatus(el,text,type="") {
   el.textContent=text;
   el.className=`status-message${type?` is-${type}`:""}`;
 }
-
-function safeFileName(value){
-  return String(value||"audio").normalize("NFD").replace(/[\u0300-\u036f]/g,"")
-    .replace(/[^a-zA-Z0-9._-]+/g,"-").replace(/-+/g,"-").replace(/^-|-$/g,"").toLowerCase();
-}
-async function uploadTubeAudio(file,tube){
-  const ext=(file.name.split(".").pop()||"mp3").toLowerCase();
-  const key=`${tube.fila==="superior"?"S":"I"}${tubeCode(tube)}`;
-  const path=`zampona/${safeFileName(key)}-${Date.now()}.${ext}`;
-  const {error}=await window.CancioneroDB.client.storage.from("instrumentos-audio")
-    .upload(path,file,{cacheControl:"3600",upsert:false,contentType:file.type||undefined});
-  if(error) throw error;
-  const {data}=window.CancioneroDB.client.storage.from("instrumentos-audio").getPublicUrl(path);
-  return data.publicUrl;
-}
-function renderTubeAudio(){
-  const p=$("#tubeAudioPreview"),b=$("#removeTubeAudioBtn");
-  if(currentTubeAudioUrl&&!removeTubeAudio){p.src=currentTubeAudioUrl;p.hidden=false;b.hidden=false;}
-  else{p.removeAttribute("src");p.hidden=true;b.hidden=true;}
-}
-$("#removeTubeAudioBtn")?.addEventListener("click",()=>{currentTubeAudioUrl="";removeTubeAudio=true;$("#tubeAudioFile").value="";renderTubeAudio();});
 
 function tubeHeight(position,row) {
   const max=row===ROW_TOP?12:11;
@@ -251,10 +228,6 @@ function selectTube(tube) {
   $("#useCustomFrequency").checked=custom;
   $("#customFrequency").value=custom?stored.toFixed(2):"";
   $("#tubePublished").checked=Boolean(tube.publicado);
-  currentTubeAudioUrl=tube.audio_url||"";
-  removeTubeAudio=false;
-  $("#tubeAudioFile").value="";
-  renderTubeAudio();
   updateFrequencyUI();
 }
 
@@ -276,21 +249,94 @@ function effectiveFrequency() {
   return frequencyFor($("#tubePitch").value,$("#tubeOctave").value);
 }
 
-function synth(freq,duration=.65) {
-  const f=Number(freq); if(!f) return;
-  const Ctx=window.AudioContext||window.webkitAudioContext;
-  const ctx=new Ctx(),now=ctx.currentTime;
-  const osc=ctx.createOscillator(),gain=ctx.createGain(),filter=ctx.createBiquadFilter();
-  osc.type="sine";osc.frequency.value=f;filter.type="lowpass";filter.frequency.value=1500;
-  gain.gain.setValueAtTime(.0001,now);
-  gain.gain.exponentialRampToValueAtTime(.12,now+.02);
-  gain.gain.exponentialRampToValueAtTime(.0001,now+duration);
-  osc.connect(filter).connect(gain).connect(ctx.destination);
-  osc.start(now);osc.stop(now+duration+.05);
+let zAudioCtx=null;
+let zMasterGain=null;
+let zCompressor=null;
+let zNoiseBuffer=null;
+let zActiveVoices=new Set();
+
+async function ensureZAudio(){
+  if(!zAudioCtx || zAudioCtx.state==="closed"){
+    const Ctx=window.AudioContext||window.webkitAudioContext;
+    zAudioCtx=new Ctx();
+    zMasterGain=zAudioCtx.createGain();
+    zMasterGain.gain.value=1.55;
+    zCompressor=zAudioCtx.createDynamicsCompressor();
+    zCompressor.threshold.value=-18;
+    zCompressor.knee.value=18;
+    zCompressor.ratio.value=4;
+    zCompressor.attack.value=.003;
+    zCompressor.release.value=.13;
+    zMasterGain.connect(zCompressor).connect(zAudioCtx.destination);
+    const length=Math.max(1,Math.floor(zAudioCtx.sampleRate*.5));
+    zNoiseBuffer=zAudioCtx.createBuffer(1,length,zAudioCtx.sampleRate);
+    const data=zNoiseBuffer.getChannelData(0);
+    for(let i=0;i<length;i++) data[i]=Math.random()*2-1;
+  }
+  if(zAudioCtx.state==="suspended") await zAudioCtx.resume();
+  return zAudioCtx;
 }
 
-function playTube(tube) {
-  synth(tube?.frecuencia || effectiveFrequency());
+function stopZAudioVoices(){
+  zActiveVoices.forEach(v=>{try{v.stop();}catch{}});
+  zActiveVoices.clear();
+}
+
+function startZamponaVoice(freq,durationSec=.55){
+  const ctx=zAudioCtx;
+  const f=Number(freq);
+  if(!ctx || !f || !Number.isFinite(f)) return null;
+  const now=ctx.currentTime;
+  const dur=Math.max(.08,Number(durationSec)||.55);
+  const release=Math.min(.09,Math.max(.035,dur*.18));
+  const voiceGain=ctx.createGain();
+  const body=ctx.createBiquadFilter();
+  body.type="lowpass";
+  body.frequency.setValueAtTime(Math.min(4200,Math.max(1500,f*6.2)),now);
+  body.Q.value=.55;
+  voiceGain.gain.setValueAtTime(.0001,now);
+  voiceGain.gain.exponentialRampToValueAtTime(.46,now+.018);
+  if(dur>.12) voiceGain.gain.exponentialRampToValueAtTime(.33,now+Math.min(.11,dur*.35));
+  voiceGain.gain.setValueAtTime(.33,now+Math.max(.035,dur-release));
+  voiceGain.gain.exponentialRampToValueAtTime(.0001,now+dur);
+  body.connect(voiceGain).connect(zMasterGain);
+  const nodes=[];
+  [
+    {mul:1,gain:.72,detune:-2.5},
+    {mul:1,gain:.38,detune:2.5},
+    {mul:2,gain:.17,detune:0},
+    {mul:3,gain:.075,detune:1.2},
+    {mul:4,gain:.032,detune:-1}
+  ].forEach(p=>{
+    const osc=ctx.createOscillator(),g=ctx.createGain();
+    osc.type="sine";osc.frequency.setValueAtTime(f*p.mul,now);osc.detune.setValueAtTime(p.detune,now);g.gain.value=p.gain;
+    osc.connect(g).connect(body);osc.start(now);osc.stop(now+dur+.025);nodes.push(osc);
+  });
+  const noise=ctx.createBufferSource();noise.buffer=zNoiseBuffer;noise.loop=true;
+  const noiseFilter=ctx.createBiquadFilter();noiseFilter.type="bandpass";
+  noiseFilter.frequency.setValueAtTime(Math.min(4800,Math.max(900,f*3.2)),now);noiseFilter.Q.value=.75;
+  const noiseGain=ctx.createGain();noiseGain.gain.setValueAtTime(.0001,now);
+  noiseGain.gain.exponentialRampToValueAtTime(.085,now+.012);
+  noiseGain.gain.exponentialRampToValueAtTime(.028,now+.075);
+  noiseGain.gain.setValueAtTime(.028,now+Math.max(.08,dur-release));
+  noiseGain.gain.exponentialRampToValueAtTime(.0001,now+dur);
+  noise.connect(noiseFilter).connect(noiseGain).connect(zMasterGain);noise.start(now);noise.stop(now+dur+.02);nodes.push(noise);
+  const voice={stop(){nodes.forEach(n=>{try{n.stop();}catch{}});try{voiceGain.gain.cancelScheduledValues(ctx.currentTime);voiceGain.gain.setValueAtTime(.0001,ctx.currentTime);}catch{}zActiveVoices.delete(voice);}};
+  zActiveVoices.add(voice);setTimeout(()=>zActiveVoices.delete(voice),(dur+.15)*1000);return voice;
+}
+
+async function playZamponaTone(freq,durationSec=.55){
+  await ensureZAudio();
+  return startZamponaVoice(freq,durationSec);
+}
+
+function synth(freq,duration=.65){ return playZamponaTone(freq,duration); }
+
+async function playTube(tube){
+  const freq=tube?.frecuencia||effectiveFrequency();
+  if(!freq)return;
+  stopZAudioVoices();
+  await playZamponaTone(freq,.72);
 }
 
 $("#playTubeBtn").addEventListener("click",()=>{
@@ -315,22 +361,12 @@ $("#saveTubeBtn").addEventListener("click",async()=>{
   }
 
   // numeración fija = posición. No puede cambiarse.
-  let audioUrl=currentTubeAudioUrl;
-  const audioFile=$("#tubeAudioFile").files?.[0];
-  try{
-    if(audioFile) audioUrl=await uploadTubeAudio(audioFile,tube);
-    if(removeTubeAudio) audioUrl="";
-  }catch(error){
-    setStatus($("#tubeSaveStatus"),`No se pudo cargar el audio: ${error.message}`,"error");
-    return;
-  }
 
   const payload={
     numero:String(tube.posicion),
     etiqueta:String(tube.posicion),
     nota:`${pitch}${octave}`,
     frecuencia:Number(frequency.toFixed(4)),
-    audio_url:audioUrl,
     publicado:$("#tubePublished").checked,
     updated_at:new Date().toISOString()
   };
@@ -342,8 +378,6 @@ $("#saveTubeBtn").addEventListener("click",async()=>{
     setStatus($("#tubeSaveStatus"),error.message,"error");
     return;
   }
-
-  currentTubeAudioUrl=audioUrl;removeTubeAudio=false;$("#tubeAudioFile").value="";renderTubeAudio();
   setStatus($("#tubeSaveStatus"),"Tubo actualizado correctamente.","success");
   await fetchTubes();
   renderInstrument();
@@ -695,13 +729,11 @@ $("#clearEventsBtn").addEventListener("click",()=>{
 });
 
 let zPlaybackRunId=0;
-let zActiveAudio=null;
 
 function adminSpeed(){return Math.max(.5,Math.min(3,Number($("#adminPlaybackSpeed")?.value)||1));}
 function stopZPlayback(){
   zPlaybackRunId++;
-  if(zActiveAudio){try{zActiveAudio.pause();zActiveAudio.currentTime=0;}catch{}}
-  zActiveAudio=null;
+  stopZAudioVoices();
   document.querySelectorAll(".is-playing").forEach(x=>x.classList.remove("is-playing"));
 }
 function waitZ(ms,id){return new Promise(r=>setTimeout(()=>r(id===zPlaybackRunId),Math.max(25,ms)));}
@@ -718,19 +750,16 @@ function setZHighlight(fila,tubo,eventIndex,blockId,on){
 }
 function playTubeSample(tube,speed,durationMs){
   if(!tube)return;
-  if(tube.audio_url){
-    if(zActiveAudio){try{zActiveAudio.pause();}catch{}}
-    const a=new Audio(tube.audio_url);a.playbackRate=speed;zActiveAudio=a;
-    a.play().catch(()=>synth(tube.frecuencia,durationMs/1000));
-    setTimeout(()=>{if(zActiveAudio===a){try{a.pause();}catch{}zActiveAudio=null;}},durationMs);
-  }else synth(tube.frecuencia,durationMs/1000);
+  startZamponaVoice(tube.frecuencia,Math.max(.08,Number(durationMs||450)/1000));
 }
 async function guidedTube(fila,tubo,eventIndex,blockId,units,speed,id){
+  if(id!==zPlaybackRunId)return false;
+  await ensureZAudio();
   if(id!==zPlaybackRunId)return false;
   const ms=Math.max(80,Math.round(500*Math.max(.2,Number(units)||1)/speed));
   const tube=getTube(fila,tubo);
   setZHighlight(fila,tubo,eventIndex,blockId,true);
-  playTubeSample(tube,speed,ms*.92);
+  playTubeSample(tube,speed,ms*.94);
   const ok=await waitZ(ms,id);
   setZHighlight(fila,tubo,eventIndex,blockId,false);
   return ok;
